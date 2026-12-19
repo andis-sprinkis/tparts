@@ -41,17 +41,30 @@ function trim_last_char(str) {
   return substr(str, 1, length(str) - 1)
 }
 
-# Takes multi-line string and a characted sequence. Prefixes the string lines with the given indentation char. sequence.
-# Skips indenting on preformatted text lines wrapped in <pre> tags blocks.
+# Takes multi-line string and a character sequence. Prefixes the string lines with the given indentation char. sequence.
+# Skips indenting on preformatted text lines wrapped in <pre> tag blocks.
 function indent_lines( \
   original_lines, indent, \
-  _indented_lines, _lines_arr, _preformatted_boundary_match, _i \
+  _indented_lines, _lines_arr, _num_lines, _i, _in_pre, _has_open, _has_close \
 ) {
-  split(original_lines, _lines_arr, "\n")
+  _num_lines = split(original_lines, _lines_arr, "\n")
+  _in_pre = 0
 
-  for (_i in _lines_arr) {
-    match(_lines_arr[_i], /(<pre>)|<\/pre>|(<pre( .*))/, _preformatted_boundary_match)
-    _indented_lines = _indented_lines ((_i == 1 || _preformatted_boundary_match[0]) ? "" : indent) _lines_arr[_i] "\n"
+  for (_i = 1; _i <= _num_lines; _i++) {
+    _has_open = (_lines_arr[_i] ~ /<[Pp][Rr][Ee]([[:space:]>]|$)/)
+    _has_close = (_lines_arr[_i] ~ /<\/[Pp][Rr][Ee]>/)
+
+    if (_i == 1 || _in_pre || _has_open || _has_close) {
+      _indented_lines = _indented_lines _lines_arr[_i] "\n"
+    } else {
+      _indented_lines = _indented_lines indent _lines_arr[_i] "\n"
+    }
+
+    if (_has_open && !_has_close) {
+      _in_pre = 1
+    } else if (_has_close) {
+      _in_pre = 0
+    }
   }
 
   return trim_last_char(_indented_lines)
@@ -60,10 +73,10 @@ function indent_lines( \
 # Takes array of directory paths. Populates _values_files_index with the found template value files data.
 function populate_values_files_index( \
   paths_values_dirs_arr, \
-  _i  \
+  _i, _cmd_find, _find_path_result, _basename_match, _prefix_match \
 ) {
   for (_i in paths_values_dirs_arr) {
-    if (! paths_values_dirs_arr[_i] in _values_files_index) {
+    if (! (paths_values_dirs_arr[_i] in _values_files_index)) {
       _cmd_find = "find \"" paths_values_dirs_arr[_i] "\" ! -path \"" paths_values_dirs_arr[_i] "\" -prune -type f -name '_*'"
 
       while ((_cmd_find | getline _find_path_result) > 0) {
@@ -103,12 +116,12 @@ function document_populate_values_index( \
 # Takes a value string, pointer to values index and a pointer to result array. Indexes in the result array the template value names that are found. Counts how many of template value names from the values index are present in the value string and returns the count.
 function find_values_placeholders_in_str( \
   str, values_index, result, \
-  _value_index, _count \
+  _value_index, _value_found, _count \
 ) {
   for (_value_index in values_index) {
-    _value_count = match(str, "<!-- " _value_index " -->")
-    if (_value_count) result[_value_index] = 1
-    _count += _value_count
+    _value_found = index(str, "<!-- " _value_index " -->") > 0
+    if (_value_found) result[_value_index] = 1
+    _count += _value_found
   }
 
   return _count
@@ -143,7 +156,7 @@ function read_value_file( \
 # Single pass of replacing template placeholders names in a document with their respective value files contents.
 function sub_values_placeholders_in_str( \
   found_values, values_index, fragment, \
-  _fragment_out, _indent, _indent_match, _value_placeholder, _value, _i, _index_placeholder_start, _index_placeholder_end, _before_placeholder, _after_placeholder, _replacement \
+  _fragment_out, _fragment_out_arr, _indent, _indent_match, _value_placeholder, _value, _i, _index_placeholder_start, _index_placeholder_end, _before_placeholder, _after_placeholder, _replacement \
 ) {
   for (_value in found_values) {
     split(fragment, _fragment_out_arr, "\n")
@@ -151,14 +164,15 @@ function sub_values_placeholders_in_str( \
     _value_placeholder = "<!-- " _value " -->"
 
     for (_i in _fragment_out_arr) {
-      if (match(_fragment_out_arr[_i], _value_placeholder)) {
+      _index_placeholder_start = index(_fragment_out_arr[_i], _value_placeholder)
+
+      if (_index_placeholder_start > 0) {
         if (values_index[_value]["type"] == "_block_") {
           # Maintains block spaces char. indentation in the document.
           _indent = match(_fragment_out_arr[_i], /^\s+/, _indent_match) ? _indent_match[0] : ""
           _replacement = indent_lines(trim_last_char(values_index[_value]["value"]), _indent)
         } else _replacement = values_index[_value]["value"]
 
-        _index_placeholder_start = index(_fragment_out_arr[_i], _value_placeholder)
         _index_placeholder_end = _index_placeholder_start + length(_value_placeholder)
         _before_placeholder = substr(_fragment_out_arr[_i], 1, _index_placeholder_start - 1)
         _after_placeholder = substr(_fragment_out_arr[_i], _index_placeholder_end)
@@ -170,6 +184,7 @@ function sub_values_placeholders_in_str( \
     }
 
     _fragment_out = trim_last_char(_fragment_out)
+    fragment = _fragment_out
   }
 
   return _fragment_out
@@ -320,6 +335,8 @@ BEGIN {
   print "\nBuilding sitemap document entries for generic documents"
 
   for (_i in _generic_documents) {
+    delete _sitemap_entry
+
     if (_generic_documents[_i]["values_index"]["_inline_sitemap_skip"]["value"] == "1") {
       print "    Skipped building sitemap document entry for generic document " _generic_documents[_i]["path_src"]
       continue
