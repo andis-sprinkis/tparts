@@ -1,4 +1,4 @@
-#!/usr/bin/awk -f
+#!/usr/bin/gawk -f
 
 # The function arguments prefixed with an underscore character, e.g. '_cmd', imitate the function local scope.
 
